@@ -75,9 +75,11 @@ pub fn run() {
             let http = build_http_client()?;
             let creds = OAuthCredentials::load(&data_dir);
             let secrets: Arc<dyn SecretStore> = Arc::new(KeyringStore::new());
-            let auth = Arc::new(AuthManager::new(http.clone(), db.clone(), secrets, creds.clone()));
+            let auth = Arc::new(
+                AuthManager::new(http.clone(), db.clone(), secrets, creds).with_data_dir(data_dir.clone()),
+            );
             let providers: Vec<Arc<dyn CloudProvider>> = vec![
-                Arc::new(GoogleDrive::new(http.clone(), creds.google_api_key.clone())),
+                Arc::new(GoogleDrive::with_key_slot(http.clone(), auth.google_api_key_slot())),
                 Arc::new(OneDrive::new(http.clone())),
             ];
             let engine = Engine::new(
@@ -124,6 +126,9 @@ pub fn run() {
             commands::update_settings,
             commands::list_accounts,
             commands::credential_status,
+            commands::credential_setup,
+            commands::save_credentials,
+            commands::open_help,
             commands::connect_account,
             commands::disconnect_account,
             commands::reveal,

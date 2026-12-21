@@ -5,7 +5,7 @@ import { getVersion } from "@tauri-apps/api/app";
 
 import { api, errorMessage } from "../lib/api";
 import { formatBytes, middleTruncate } from "../lib/format";
-import type { Provider, Settings, ThemeSetting, VolumeInfo } from "../lib/types";
+import type { Settings, ThemeSetting, VolumeInfo } from "../lib/types";
 import { pushToast, store, useStore } from "../state/store";
 import { PROVIDER_NAME, ProviderBadge } from "./DownloadTaskCard";
 import { CloseIcon, MonitorIcon, MoonIcon, SunIcon } from "./Icons";
@@ -106,15 +106,15 @@ function Segmented<T extends string>({
 interface Props {
   onClose: () => void;
   onThemeChange: (t: ThemeSetting) => void;
+  onOpenSignIn: () => void;
 }
 
-export function SettingsPanel({ onClose, onThemeChange }: Props) {
+export function SettingsPanel({ onClose, onThemeChange, onOpenSignIn }: Props) {
   const settings = useStore((s) => s.settings);
   const accounts = useStore((s) => s.accounts);
   const credentials = useStore((s) => s.credentials);
   const [volumes, setVolumes] = useState<VolumeInfo[]>([]);
   const [version, setVersion] = useState("");
-  const [connecting, setConnecting] = useState<Provider | null>(null);
 
   useEffect(() => {
     api.listVolumes().then(setVolumes).catch(() => setVolumes([]));
@@ -131,24 +131,6 @@ export function SettingsPanel({ onClose, onThemeChange }: Props) {
       .updateSettings(next)
       .then((saved) => store.set({ settings: saved }))
       .catch((e) => pushToast({ kind: "error", level: "error", title: "Couldn't save settings", message: errorMessage(e) }));
-  };
-
-  const connect = async (provider: Provider) => {
-    setConnecting(provider);
-    try {
-      const account = await api.connectAccount(provider);
-      store.set({ accounts: await api.listAccounts() });
-      pushToast({
-        kind: "account",
-        level: "success",
-        title: `${PROVIDER_NAME[provider]} connected`,
-        message: `Signed in as ${account.email}.`,
-      });
-    } catch (e) {
-      pushToast({ kind: "error", level: "error", title: "Sign-in failed", message: errorMessage(e) });
-    } finally {
-      setConnecting(null);
-    }
   };
 
   const disconnect = async (id: string) => {
@@ -296,38 +278,18 @@ export function SettingsPanel({ onClose, onThemeChange }: Props) {
                 </button>
               </div>
             ))}
-            {(["google", "onedrive"] as Provider[]).map((p) => {
-              const configured = p === "google" ? credentials?.google : credentials?.microsoft;
-              return (
-                <Row
-                  key={p}
-                  label={p === "google" ? "Connect Google account" : "Connect Microsoft account"}
-                  hint={
-                    configured === false
-                      ? "Sign-in isn't set up in this build (see the setup guide)."
-                      : p === "google"
-                        ? "Read-only access to Drive files you choose to download."
-                        : "Read-only access to OneDrive and SharePoint files."
-                  }
-                  disabled={configured === false}
-                >
-                  <button
-                    type="button"
-                    className="pill-button"
-                    disabled={configured === false || connecting !== null}
-                    onClick={() => void connect(p)}
-                  >
-                    {connecting === p && <span className="spinner small" />}
-                    {connecting === p ? "Waiting for browser…" : "Connect"}
-                  </button>
-                </Row>
-              );
-            })}
-            {credentials && !credentials.googlePublicLinks && (
-              <div className="note">
-                Public Google Drive links need either a signed-in account or a Google API key in this build.
-              </div>
-            )}
+            <Row
+              label="Sign in and app keys"
+              hint={
+                credentials && (!credentials.google || !credentials.microsoft)
+                  ? "Set up Google or Microsoft sign-in, then connect accounts."
+                  : "Connect Google and Microsoft accounts."
+              }
+            >
+              <button type="button" className="pill-button" onClick={onOpenSignIn}>
+                Open
+              </button>
+            </Row>
           </section>
 
           <section className="settings-section">

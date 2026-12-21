@@ -4,8 +4,8 @@ pub mod oauth;
 pub mod secrets;
 
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -51,12 +51,19 @@ fn pick(file: Option<String>, runtime: &str, build: Option<&'static str>) -> Opt
         .map(|s| s.trim().to_string())
 }
 
+pub const CREDENTIALS_FILE: &str = "credentials.json";
+
 impl OAuthCredentials {
-    pub fn load(data_dir: &Path) -> Self {
-        let file: OAuthCredentials = std::fs::read_to_string(data_dir.join("credentials.json"))
+    /// The values saved in `credentials.json` only (no environment fallback).
+    pub fn read_file(data_dir: &Path) -> Self {
+        std::fs::read_to_string(data_dir.join(CREDENTIALS_FILE))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    pub fn load(data_dir: &Path) -> Self {
+        let file = Self::read_file(data_dir);
         OAuthCredentials {
             google_client_id: pick(
                 file.google_client_id,
@@ -95,6 +102,81 @@ pub struct CredentialStatus {
     pub microsoft: bool,
 }
 
+/// What the in-app sign-in setup form shows. Client IDs are not secret and are
+/// shown so they can be checked; the client secret and API key are only
+/// reported as saved or not.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CredentialSetup {
+    pub google_client_id: Option<String>,
+    pub google_client_secret_saved: bool,
+    pub google_api_key_saved: bool,
+    pub microsoft_client_id: Option<String>,
+    pub microsoft_tenant: Option<String>,
+}
+
+/// Values typed into the setup form. `None` keeps what is saved, an empty
+/// string removes it, anything else replaces it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CredentialsInput {
+    pub google_client_id: Option<String>,
+    pub google_client_secret: Option<String>,
+    pub google_api_key: Option<String>,
+    pub microsoft_client_id: Option<String>,
+    pub microsoft_tenant: Option<String>,
+}
+
+pub fn merge_field(saved: &mut Option<String>, typed: Option<String>) {
+    if let Some(v) = typed {
+        let v = v.trim().to_string();
+        *saved = if v.is_empty() { None } else { Some(v) };
+    }
+}
+
+fn is_guid(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.len() == 5
+        && parts
+            .iter()
+            .zip([8usize, 4, 4, 4, 12])
+            .all(|(p, n)| p.len() == n && p.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// Checks pasted values for the usual mix-ups before they are saved.
+pub fn validate_credentials(c: &OAuthCredentials) -> Result<(), String> {
+    if let Some(id) = &c.google_client_id {
+        if !id.ends_with(".apps.googleusercontent.com") {
+            return Err("The Google client ID should end with \".apps.googleusercontent.com\". \
+Copy the Client ID of the Desktop app credential, not the project ID or the API key."
+                .into());
+        }
+        if c.google_client_secret.is_none() {
+            return Err("Also paste the Google client secret shown next to the client ID.".into());
+        }
+    } else if c.google_client_secret.is_some() {
+        return Err("Paste the Google client ID as well as the client secret.".into());
+    }
+    if let Some(key) = &c.google_api_key {
+        if key.contains(char::is_whitespace) || key.len() < 20 {
+            return Err("That Google API key doesn't look complete.".into());
+        }
+    }
+    if let Some(id) = &c.microsoft_client_id {
+        if !is_guid(id) {
+            return Err("The Microsoft client ID is the \"Application (client) ID\" on the app's Overview page, \
+for example 1a2b3c4d-1234-5678-9abc-1234567890ab."
+                .into());
+        }
+    }
+    if let Some(t) = &c.microsoft_tenant {
+        if t.contains('/') || t.contains(char::is_whitespace) {
+            return Err("The Microsoft tenant should be \"common\", a tenant ID or a domain.".into());
+        }
+    }
+    Ok(())
+}
+
 struct CachedToken {
     token: String,
     expires_at: Instant,
@@ -104,7 +186,11 @@ pub struct AuthManager {
     http: Client,
     db: Arc<Database>,
     secrets: Arc<dyn SecretStore>,
-    creds: OAuthCredentials,
+    creds: RwLock<OAuthCredentials>,
+    /// Shared with the Google Drive provider so a key saved in Settings is
+    /// used for public links straight away.
+    google_api_key: Arc<RwLock<Option<String>>>,
+    data_dir: Option<PathBuf>,
     cache: tokio::sync::Mutex<HashMap<String, CachedToken>>,
 }
 
@@ -135,34 +221,93 @@ struct GraphMe {
 
 impl AuthManager {
     pub fn new(http: Client, db: Arc<Database>, secrets: Arc<dyn SecretStore>, creds: OAuthCredentials) -> Self {
+        let google_api_key = Arc::new(RwLock::new(creds.google_api_key.clone()));
         AuthManager {
             http,
             db,
             secrets,
-            creds,
+            creds: RwLock::new(creds),
+            google_api_key,
+            data_dir: None,
             cache: tokio::sync::Mutex::new(HashMap::new()),
         }
     }
 
+    /// Lets credentials typed into Settings be saved to `credentials.json`
+    /// in this folder.
+    pub fn with_data_dir(mut self, data_dir: PathBuf) -> Self {
+        self.data_dir = Some(data_dir);
+        self
+    }
+
+    fn creds(&self) -> OAuthCredentials {
+        self.creds.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     pub fn credential_status(&self) -> CredentialStatus {
+        let c = self.creds();
         CredentialStatus {
-            google: self.creds.google_client_id.is_some(),
-            google_public_links: self.creds.google_api_key.is_some(),
-            microsoft: self.creds.microsoft_client_id.is_some(),
+            google: c.google_client_id.is_some() && c.google_client_secret.is_some(),
+            google_public_links: c.google_api_key.is_some(),
+            microsoft: c.microsoft_client_id.is_some(),
         }
     }
 
+    pub fn credential_setup(&self) -> CredentialSetup {
+        let c = self.creds();
+        CredentialSetup {
+            google_client_id: c.google_client_id,
+            google_client_secret_saved: c.google_client_secret.is_some(),
+            google_api_key_saved: c.google_api_key.is_some(),
+            microsoft_client_id: c.microsoft_client_id,
+            microsoft_tenant: c.microsoft_tenant,
+        }
+    }
+
+    /// The Google API key slot shared with the Google Drive provider.
+    pub fn google_api_key_slot(&self) -> Arc<RwLock<Option<String>>> {
+        self.google_api_key.clone()
+    }
+
     pub fn google_api_key(&self) -> Option<String> {
-        self.creds.google_api_key.clone()
+        self.google_api_key.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Saves credentials typed into Settings and starts using them at once.
+    pub fn save_credentials(&self, input: CredentialsInput) -> AppResult<CredentialStatus> {
+        let dir = self
+            .data_dir
+            .clone()
+            .ok_or_else(|| AppError::new("not_configured", "Saving sign-in details isn't available here."))?;
+        // Merge into the values in use, so keys that came with the build are
+        // kept while others are added.
+        let mut next = self.creds();
+        merge_field(&mut next.google_client_id, input.google_client_id);
+        merge_field(&mut next.google_client_secret, input.google_client_secret);
+        merge_field(&mut next.google_api_key, input.google_api_key);
+        merge_field(&mut next.microsoft_client_id, input.microsoft_client_id);
+        merge_field(&mut next.microsoft_tenant, input.microsoft_tenant);
+        validate_credentials(&next).map_err(|m| AppError::new("invalid_credentials", m))?;
+
+        let json = serde_json::to_string_pretty(&next).map_err(AppError::from)?;
+        std::fs::create_dir_all(&dir)?;
+        let tmp = dir.join(format!("{CREDENTIALS_FILE}.tmp"));
+        std::fs::write(&tmp, json)?;
+        std::fs::rename(&tmp, dir.join(CREDENTIALS_FILE))?;
+
+        *self.google_api_key.write().unwrap_or_else(|e| e.into_inner()) = next.google_api_key.clone();
+        *self.creds.write().unwrap_or_else(|e| e.into_inner()) = next;
+        Ok(self.credential_status())
     }
 
     fn config(&self, provider: ProviderKind) -> AppResult<OAuthConfig> {
+        let creds = self.creds();
         match provider {
             ProviderKind::Google => {
-                let client_id = self.creds.google_client_id.clone().ok_or_else(|| {
+                let client_id = creds.google_client_id.clone().ok_or_else(|| {
                     AppError::new(
                         "not_configured",
-                        "Google sign-in isn't set up in this build. See docs/SETUP_GOOGLE.md.",
+                        "Google sign-in isn't set up yet. Click Sign in and add your Google keys.",
                     )
                     .with_provider(provider)
                 })?;
@@ -170,7 +315,7 @@ impl AuthManager {
                     auth_url: "https://accounts.google.com/o/oauth2/v2/auth".into(),
                     token_url: "https://oauth2.googleapis.com/token".into(),
                     client_id,
-                    client_secret: self.creds.google_client_secret.clone(),
+                    client_secret: creds.google_client_secret.clone(),
                     scopes: "https://www.googleapis.com/auth/drive.readonly".into(),
                     loopback_host: "127.0.0.1",
                     extra_auth_params: vec![
@@ -182,15 +327,14 @@ impl AuthManager {
                 })
             }
             ProviderKind::OneDrive => {
-                let client_id = self.creds.microsoft_client_id.clone().ok_or_else(|| {
+                let client_id = creds.microsoft_client_id.clone().ok_or_else(|| {
                     AppError::new(
                         "not_configured",
-                        "Microsoft sign-in isn't set up in this build. See docs/SETUP_MICROSOFT.md.",
+                        "Microsoft sign-in isn't set up yet. Click Sign in and add your Microsoft key.",
                     )
                     .with_provider(provider)
                 })?;
-                let tenant = self
-                    .creds
+                let tenant = creds
                     .microsoft_tenant
                     .clone()
                     .unwrap_or_else(|| "common".to_string());
@@ -373,5 +517,114 @@ impl TokenSource for AuthManager {
             }
             Err(RefreshError::Network(m)) => Err(ProviderError::Network(m)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use secrets::MemoryStore;
+
+    const GOOGLE_ID: &str = "1234567890-abc.apps.googleusercontent.com";
+    const MS_ID: &str = "1a2b3c4d-1234-5678-9abc-1234567890ab";
+
+    fn manager(dir: &Path) -> AuthManager {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        AuthManager::new(Client::new(), db, Arc::new(MemoryStore::default()), OAuthCredentials::default())
+            .with_data_dir(dir.to_path_buf())
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("dl-creds-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn saved_keys_turn_sign_in_on_without_restarting() {
+        let dir = temp_dir("save");
+        let auth = manager(&dir);
+        assert!(!auth.credential_status().google);
+        let status = auth
+            .save_credentials(CredentialsInput {
+                google_client_id: Some(format!("  {GOOGLE_ID} ")),
+                google_client_secret: Some("GOCSPX-secret".into()),
+                google_api_key: Some("AIzaSyA-0123456789abcdefghij".into()),
+                microsoft_client_id: Some(MS_ID.into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(status.google && status.microsoft && status.google_public_links);
+        assert_eq!(auth.google_api_key().as_deref(), Some("AIzaSyA-0123456789abcdefghij"));
+        let setup = auth.credential_setup();
+        assert_eq!(setup.google_client_id.as_deref(), Some(GOOGLE_ID), "values are trimmed");
+        assert!(setup.google_client_secret_saved);
+        // Written to disk and read back on the next start.
+        let reloaded = OAuthCredentials::read_file(&dir);
+        assert_eq!(reloaded.microsoft_client_id.as_deref(), Some(MS_ID));
+        assert!(auth.config(ProviderKind::Google).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn untouched_fields_are_kept_and_empty_fields_are_removed() {
+        let dir = temp_dir("merge");
+        let auth = manager(&dir);
+        auth.save_credentials(CredentialsInput {
+            google_client_id: Some(GOOGLE_ID.into()),
+            google_client_secret: Some("GOCSPX-secret".into()),
+            google_api_key: Some("AIzaSyA-0123456789abcdefghij".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        let status = auth
+            .save_credentials(CredentialsInput {
+                microsoft_client_id: Some(MS_ID.into()),
+                google_api_key: Some(String::new()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(status.google, "Google keys kept");
+        assert!(status.microsoft);
+        assert!(!status.google_public_links, "API key removed");
+        assert_eq!(auth.google_api_key(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn common_paste_mistakes_are_rejected_and_nothing_is_saved() {
+        let dir = temp_dir("bad");
+        let auth = manager(&dir);
+        let err = auth
+            .save_credentials(CredentialsInput {
+                google_client_id: Some("my-project-123".into()),
+                google_client_secret: Some("GOCSPX-secret".into()),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert_eq!(err.code, "invalid_credentials");
+        assert!(!dir.join(CREDENTIALS_FILE).exists());
+        assert!(auth
+            .save_credentials(CredentialsInput {
+                google_client_id: Some(GOOGLE_ID.into()),
+                ..Default::default()
+            })
+            .is_err(), "a Google client ID needs its secret");
+        assert!(auth
+            .save_credentials(CredentialsInput {
+                microsoft_client_id: Some("not-a-guid".into()),
+                ..Default::default()
+            })
+            .is_err());
+        assert!(!auth.credential_status().google);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn guid_check() {
+        assert!(is_guid(MS_ID));
+        assert!(!is_guid("1a2b3c4d-1234-5678-9abc-1234567890a"));
+        assert!(!is_guid("zzzzzzzz-1234-5678-9abc-1234567890ab"));
     }
 }

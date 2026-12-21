@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::auth::{AuthManager, CredentialStatus};
+use crate::auth::{AuthManager, CredentialSetup, CredentialStatus, CredentialsInput};
 use crate::domain::status::ProviderKind;
 use crate::engine::{AddTaskRequest, ConflictView, Engine, LinkAnalysis, Snapshot, StorageInfo};
 use crate::error::{AppError, AppResult};
@@ -152,6 +152,43 @@ pub async fn list_accounts(state: State<'_, AppState>) -> AppResult<Vec<Account>
 #[tauri::command]
 pub async fn credential_status(state: State<'_, AppState>) -> AppResult<CredentialStatus> {
     Ok(state.auth.credential_status())
+}
+
+#[tauri::command]
+pub async fn credential_setup(state: State<'_, AppState>) -> AppResult<CredentialSetup> {
+    Ok(state.auth.credential_setup())
+}
+
+#[tauri::command]
+pub async fn save_credentials(
+    state: State<'_, AppState>,
+    credentials: CredentialsInput,
+) -> AppResult<CredentialStatus> {
+    state.auth.save_credentials(credentials)
+}
+
+/// Where the "How do I get these?" links in the sign-in setup lead. The
+/// guides can be moved by building with DOWNLOADERR_DOCS_URL set.
+const DOCS_URL: &str = match option_env!("DOWNLOADERR_DOCS_URL") {
+    Some(u) => u,
+    None => "https://github.com/rachanagouthamkk-max/downloaderr/blob/main/docs",
+};
+
+/// Opens one of a fixed set of help pages in the default browser.
+#[tauri::command]
+pub async fn open_help(app: AppHandle, page: String) -> AppResult<()> {
+    let url = match page.as_str() {
+        "google-guide" => format!("{DOCS_URL}/SETUP_GOOGLE.md"),
+        "microsoft-guide" => format!("{DOCS_URL}/SETUP_MICROSOFT.md"),
+        "google-console" => "https://console.cloud.google.com/apis/credentials".to_string(),
+        "microsoft-portal" => {
+            "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade".to_string()
+        }
+        _ => return Err(AppError::invalid("Unknown help page.")),
+    };
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| AppError::new("open", format!("Couldn't open the browser: {e}")))
 }
 
 #[tauri::command]

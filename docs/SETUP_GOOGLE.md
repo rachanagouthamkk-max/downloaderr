@@ -36,6 +36,8 @@ Downloaderr uses the official Google Drive API. You register Downloaderr once in
 
 ## 5. Give the values to Downloaderr
 
+**Easiest – in the app:** click **Sign in** at the top right, paste the Client ID, Client secret and (optional) API key into the Google box, and click **Save and turn on sign-in**. They are used straight away and kept for next time; no rebuild or restart is needed.
+
 **Option A – build them in (GitHub):** in your repository, **Settings → Secrets and variables → Actions → New repository secret**, and add:
 
 | Secret name | Value |
@@ -55,4 +57,4 @@ Values in `credentials.json` take priority over built-in ones.
 
 ## Using it
 
-Settings → Accounts → **Connect Google account**. Your browser opens Google's own sign-in page; Downloaderr never sees your password. The refresh token is stored in the macOS Keychain or Windows Credential Manager. Disconnect any time from Settings.
+Click **Sign in** at the top right → **Sign in with Google**. Your browser opens Google's own sign-in page; Downloaderr never sees your password. The refresh token is stored in the macOS Keychain or Windows Credential Manager. Disconnect any time from Settings.

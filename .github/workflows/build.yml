@@ -11,9 +11,11 @@ on:
     tags: ["v*"]
   pull_request:
 
+# One group per commit: a new push never cancels a build that is already
+# making installers.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always

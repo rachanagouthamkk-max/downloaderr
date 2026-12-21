@@ -28,6 +28,8 @@ Some work or school tenants require an administrator to **Grant admin consent** 
 
 ## 4. Give the client ID to Downloaderr
 
+**Easiest – in the app:** click **Sign in** at the top right, paste the Application (client) ID into the Microsoft box and click **Save and turn on sign-in**. Then click **Sign in with Microsoft**.
+
 **GitHub build:** add repository secrets (Settings → Secrets and variables → Actions):
 
 | Secret name | Value |

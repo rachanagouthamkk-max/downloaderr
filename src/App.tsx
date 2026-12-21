@@ -9,6 +9,7 @@ import { ArrowDownIcon } from "./components/Icons";
 import { LinkInputBar, type LinkInputBarHandle } from "./components/LinkInputBar";
 import { ToastStack } from "./components/NotificationToast";
 import { SettingsPanel } from "./components/SettingsPanel";
+import { SignInPanel } from "./components/SignInPanel";
 import { StorageSelector } from "./components/StorageSelector";
 import { TaskList } from "./components/TaskList";
 import { api, errorMessage, isAppError } from "./lib/api";
@@ -44,6 +45,8 @@ export function App() {
   const [analysing, setAnalysing] = useState(false);
   const [linkError, setLinkError] = useState<LinkError | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [signIn, setSignIn] = useState<{ focus: Provider | null } | null>(null);
+  const accounts = useStore((s) => s.accounts);
   const [cancelTarget, setCancelTarget] = useState<CancelTarget | null>(null);
   const linkRef = useRef<LinkInputBarHandle>(null);
   const lastLink = useRef("");
@@ -112,11 +115,11 @@ export function App() {
       if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "v") return;
       const el = document.activeElement;
       const typing = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
-      if (!typing && !analysis && !settingsOpen && !cancelTarget) linkRef.current?.focus();
+      if (!typing && !analysis && !settingsOpen && !signIn && !cancelTarget) linkRef.current?.focus();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [analysis, settingsOpen, cancelTarget]);
+  }, [analysis, settingsOpen, signIn, cancelTarget]);
 
   const analyse = useCallback(async (link: string) => {
     lastLink.current = link;
@@ -158,16 +161,25 @@ export function App() {
   );
 
   const configured = (p: Provider) => (p === "google" ? credentials?.google : credentials?.microsoft) !== false;
+  const needsAccount =
+    !!linkError && (linkError.code === "auth_required" || linkError.code === "access_denied" || linkError.code === "not_configured");
   const errorAction =
-    linkError && (linkError.code === "auth_required" || linkError.code === "access_denied") && linkError.provider && configured(linkError.provider)
-      ? {
-          label:
-            linkError.code === "auth_required"
-              ? `Connect ${PROVIDER_NAME[linkError.provider]} account`
-              : "Connect another account",
-          onClick: () => void connectAndRetry(linkError.provider!),
-        }
-      : null;
+    needsAccount && linkError?.provider
+      ? configured(linkError.provider) && linkError.code !== "not_configured"
+        ? {
+            label:
+              linkError.code === "auth_required"
+                ? `Sign in to ${PROVIDER_NAME[linkError.provider]}`
+                : "Sign in with another account",
+            onClick: () => void connectAndRetry(linkError.provider!),
+          }
+        : {
+            label: `Set up ${PROVIDER_NAME[linkError.provider]} sign-in`,
+            onClick: () => setSignIn({ focus: linkError.provider! }),
+          }
+      : needsAccount
+        ? { label: "Sign in", onClick: () => setSignIn({ focus: null }) }
+        : null;
 
   const visible = useMemo(
     () => (settings.showCompleted ? tasks : tasks.filter((t) => t.status !== "completed")),
@@ -188,6 +200,7 @@ export function App() {
   const closeCancel = useCallback(() => setCancelTarget(null), []);
   const closeBrowser = useCallback(() => setAnalysis(null), []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const closeSignIn = useCallback(() => setSignIn(null), []);
 
   return (
     <div className="app">
@@ -196,6 +209,8 @@ export function App() {
         theme={settings.theme}
         onThemeChange={changeTheme}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSignIn={() => setSignIn({ focus: null })}
+        accountCount={accounts.length}
       />
 
       <div className="column">
@@ -264,7 +279,18 @@ export function App() {
         />
       )}
 
-      {settingsOpen && <SettingsPanel onClose={closeSettings} onThemeChange={changeTheme} />}
+      {settingsOpen && (
+        <SettingsPanel
+          onClose={closeSettings}
+          onThemeChange={changeTheme}
+          onOpenSignIn={() => {
+            setSettingsOpen(false);
+            setSignIn({ focus: null });
+          }}
+        />
+      )}
+
+      {signIn && <SignInPanel onClose={closeSignIn} focus={signIn.focus} />}
 
       {cancelTarget && (
         <CancelConfirmationDialog

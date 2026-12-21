@@ -8,6 +8,7 @@
 //! * Google Docs/Sheets/Slides have no original binary, so they are exported
 //!   to the matching Microsoft Office format.
 
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -30,7 +31,9 @@ const RESOURCE_KEY_HEADER: &str = "X-Goog-Drive-Resource-Keys";
 
 pub struct GoogleDrive {
     http: Client,
-    api_key: Option<String>,
+    /// Optional API key for public links; shared with Settings so a newly
+    /// saved key takes effect without restarting.
+    api_key: Arc<RwLock<Option<String>>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -188,16 +191,25 @@ fn map_status(status: u16, body: &str, ra: Option<Duration>, authed: bool) -> Pr
 
 impl GoogleDrive {
     pub fn new(http: Client, api_key: Option<String>) -> Self {
-        GoogleDrive {
-            http,
-            api_key: api_key.filter(|k| !k.trim().is_empty()),
-        }
+        Self::with_key_slot(http, Arc::new(RwLock::new(api_key)))
+    }
+
+    pub fn with_key_slot(http: Client, api_key: Arc<RwLock<Option<String>>>) -> Self {
+        GoogleDrive { http, api_key }
+    }
+
+    fn api_key(&self) -> Option<String> {
+        self.api_key
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .filter(|k| !k.trim().is_empty())
     }
 
     fn authorize(&self, rb: RequestBuilder, creds: &Creds) -> RequestBuilder {
         if let Some(t) = &creds.token {
             rb.bearer_auth(t)
-        } else if let Some(k) = &self.api_key {
+        } else if let Some(k) = self.api_key() {
             rb.query(&[("key", k.as_str())])
         } else {
             rb
@@ -251,7 +263,7 @@ impl CloudProvider for GoogleDrive {
     }
 
     fn supports_anonymous(&self) -> bool {
-        self.api_key.is_some()
+        self.api_key().is_some()
     }
 
     async fn resolve(&self, target: &LinkTarget, creds: &Creds) -> Result<RemoteItem, ProviderError> {
@@ -320,7 +332,7 @@ impl CloudProvider for GoogleDrive {
         if let Some(rk) = &file.resource_key {
             headers.push((RESOURCE_KEY_HEADER.to_string(), format!("{}/{}", file.id, rk)));
         }
-        let anon_key = if creds.token.is_none() { self.api_key.clone() } else { None };
+        let anon_key = if creds.token.is_none() { self.api_key() } else { None };
         let version = version_of(&meta);
 
         if let Some(export) = &file.export_mime {

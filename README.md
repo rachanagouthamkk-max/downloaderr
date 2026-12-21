@@ -16,7 +16,7 @@ Windows and Mac installers have to be compiled on Windows and Mac computers. Thi
 2. **Upload the project.** On the new repository page choose **uploading an existing file**, then drag in *everything inside* the `downloaderr` folder.
    - On a Mac, press **⌘ Shift .** in Finder first so the hidden **`.github`** folder is visible — it contains the build workflow and must be uploaded too.
    - Click **Commit changes**.
-3. **(Recommended) Add your sign-in credentials** so the app can sign in to Google and Microsoft — see [docs/SETUP_GOOGLE.md](docs/SETUP_GOOGLE.md) and [docs/SETUP_MICROSOFT.md](docs/SETUP_MICROSOFT.md). You can also skip this and add a `credentials.json` file later without rebuilding.
+3. **(Recommended) Add your sign-in credentials** so the app can sign in to Google and Microsoft — see [docs/SETUP_GOOGLE.md](docs/SETUP_GOOGLE.md) and [docs/SETUP_MICROSOFT.md](docs/SETUP_MICROSOFT.md). You can also skip this: the installed app has a **Sign in** button (top right) where you paste these keys once, with no rebuild.
 4. **Build.** Open the **Actions** tab → **Build installers** → **Run workflow**. A build takes about 15–30 minutes.
 5. **Download.** Open the finished run and download the artifacts at the bottom of the page:
 
@@ -56,7 +56,7 @@ Signing and notarisation are covered in [docs/BUILDING.md](docs/BUILDING.md).
 ## Known limitations
 
 - **OneDrive needs sign-in, even for "Anyone with the link" shares** — Microsoft Graph doesn't allow anonymous access.
-- **Public Google Drive links without signing in** need a Google API key in the build (see the Google guide); otherwise sign in with any Google account.
+- **Public Google Drive links without signing in** need a Google API key (paste it under **Sign in**, see the Google guide); otherwise sign in with any Google account.
 - **Google "Testing" apps**: refresh tokens expire after 7 days for personal Gmail accounts, so you'd reconnect weekly. A Google Workspace "Internal" app avoids this (see the Google guide).
 - Google Docs/Sheets/Slides have no original file, so they're exported to `.docx/.xlsx/.pptx` (marked in the browser). Forms and OneNote notebooks can't be downloaded.
 - Provider icons are neutral letter badges ("G", "O"); official logos are trademarks with their own usage rules.

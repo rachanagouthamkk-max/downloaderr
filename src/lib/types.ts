@@ -189,6 +189,26 @@ export interface CredentialStatus {
   microsoft: boolean;
 }
 
+/** What the sign-in setup form shows (secrets are only reported as saved). */
+export interface CredentialSetup {
+  googleClientId: string | null;
+  googleClientSecretSaved: boolean;
+  googleApiKeySaved: boolean;
+  microsoftClientId: string | null;
+  microsoftTenant: string | null;
+}
+
+/** Omitted fields keep their saved value; an empty string removes it. */
+export interface CredentialsInput {
+  googleClientId?: string;
+  googleClientSecret?: string;
+  googleApiKey?: string;
+  microsoftClientId?: string;
+  microsoftTenant?: string;
+}
+
+export type HelpPage = "google-guide" | "google-console" | "microsoft-guide" | "microsoft-portal";
+
 export interface AppError {
   code: string;
   message: string;
