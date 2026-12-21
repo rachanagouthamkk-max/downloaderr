@@ -24,7 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # Intel Macs come from a separate, usually less busy, pool of GitHub machines.
+        os: [macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -64,7 +65,7 @@ jobs:
           # One universal DMG runs natively on both Apple Silicon and Intel
           # Macs, and needs only one of GitHub's (often busy) Mac machines.
           - name: macOS
-            os: macos-latest
+            os: macos-15-intel
             target: universal-apple-darwin
             toolchains: aarch64-apple-darwin,x86_64-apple-darwin
             artifact: Downloaderr-macOS
