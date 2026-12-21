@@ -1030,18 +1030,16 @@ impl Engine {
     }
 
     fn ensure_dirs(&self, task_id: i64, dest_root: &Path, local_rel: &Path) -> std::io::Result<()> {
-        if !dest_root.exists() {
-            // Only recreate the destination itself (the user may have removed
-            // it); its parent must already exist.
-            std::fs::create_dir(dest_root)?;
-        }
+        // Only recreate the destination itself (the user may have removed
+        // it); its parent must already exist. Several files of a task can
+        // start at the same moment, so a folder another download has just
+        // created is fine.
+        fsutil::create_dir_if_missing(dest_root)?;
         if let Some(parent) = local_rel.parent() {
             let mut cur = PathBuf::new();
             for comp in parent.components() {
                 cur.push(comp);
-                let full = dest_root.join(&cur);
-                if !full.exists() {
-                    std::fs::create_dir(&full)?;
+                if fsutil::create_dir_if_missing(&dest_root.join(&cur))? {
                     let _ = self.db().record_created_dir(task_id, &cur);
                 }
             }

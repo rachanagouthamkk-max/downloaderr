@@ -23,8 +23,7 @@ Windows and Mac installers have to be compiled on Windows and Mac computers. Thi
    | Artifact | Contains | For |
    |---|---|---|
    | `Downloaderr-Windows` | `Downloaderr_1.0.0_x64-setup.exe` and `Downloaderr_1.0.0_x64_en-US.msi` | Windows 10 / 11 |
-   | `Downloaderr-macOS-Apple-Silicon` | `Downloaderr_1.0.0_aarch64.dmg` | M1/M2/M3/M4 Macs |
-   | `Downloaderr-macOS-Intel` | `Downloaderr_1.0.0_x64.dmg` | Intel Macs |
+   | `Downloaderr-macOS` | `Downloaderr_1.0.0_universal.dmg` | All Macs (Apple Silicon and Intel) |
 
    Pushing a tag such as `v1.0.0` also creates a draft GitHub Release with all installers attached.
 

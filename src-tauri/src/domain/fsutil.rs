@@ -193,13 +193,93 @@ pub fn finalize(part: &Path, final_path: &Path, replace: bool) -> io::Result<Pat
     } else {
         unique_path(final_path, |p| p.exists())
     };
-    std::fs::rename(part, &target)?;
-    Ok(target)
+    let mut attempt = 0u64;
+    loop {
+        match std::fs::rename(part, &target) {
+            Ok(()) => return Ok(target),
+            // Antivirus and indexing tools on Windows often open a file for a
+            // moment right after it is written; wait briefly instead of failing.
+            Err(e) if attempt < 10 && is_transient_lock(&e) => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50 * attempt));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// True for the Windows errors raised while another program briefly holds a
+/// file open (access denied, sharing violation, lock violation).
+pub fn is_transient_lock(e: &io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(5) | Some(32) | Some(33))
+}
+
+/// Creates one folder if it isn't there yet. Returns `true` only when this
+/// call created it, so that exactly one of several downloads starting at the
+/// same moment records the folder as Downloaderr-created. A folder that
+/// appears between the check and the creation is not an error.
+pub fn create_dir_if_missing(path: &Path) -> io::Result<bool> {
+    if path.is_dir() {
+        return Ok(false);
+    }
+    match std::fs::create_dir(path) {
+        Ok(()) => Ok(true),
+        Err(e) if path.is_dir() && (e.kind() == io::ErrorKind::AlreadyExists || is_transient_lock(&e)) => {
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn create_dir_if_missing_reports_only_the_creator() {
+        let base = std::env::temp_dir().join(format!("dl-mkdir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.join("Shoot");
+        assert!(create_dir_if_missing(&dir).unwrap());
+        assert!(!create_dir_if_missing(&dir).unwrap());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn create_dir_if_missing_survives_simultaneous_starts() {
+        for round in 0..20 {
+            let base = std::env::temp_dir().join(format!("dl-race-{}-{round}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&base);
+            std::fs::create_dir_all(&base).unwrap();
+            let dir = base.join("Shoot");
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    let (d, b) = (dir.clone(), barrier.clone());
+                    std::thread::spawn(move || {
+                        b.wait();
+                        create_dir_if_missing(&d)
+                    })
+                })
+                .collect();
+            let results: Vec<bool> = handles.into_iter().map(|h| h.join().unwrap().unwrap()).collect();
+            assert_eq!(results.iter().filter(|c| **c).count(), 1, "exactly one creator");
+            std::fs::remove_dir_all(&base).unwrap();
+        }
+    }
+
+    #[test]
+    fn create_dir_if_missing_still_reports_real_errors() {
+        let base = std::env::temp_dir().join(format!("dl-mkerr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let file = base.join("not-a-folder");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(create_dir_if_missing(&file).is_err());
+        assert!(create_dir_if_missing(&base.join("missing-parent").join("child")).is_err());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn sanitizes_illegal_characters() {

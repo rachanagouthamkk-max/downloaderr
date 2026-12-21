@@ -344,7 +344,8 @@ async fn failed_file_can_be_retried_alone() {
     h.server.update("/files/bad", |s| s.status_once = Some(404));
     let id = h.add(&["ok", "bad"]).await;
     wait_until("task failed", T, || h.task(id).status == TaskStatus::Failed).await;
-    assert_eq!(h.file(id, "ok.MOV").status, FileStatus::Completed);
+    let ok = h.file(id, "ok.MOV");
+    assert_eq!(ok.status, FileStatus::Completed, "ok.MOV should finish (error: {:?})", ok.error);
     let bad = h.file(id, "bad.MOV");
     assert_eq!(bad.status, FileStatus::Failed);
     h.engine.retry_file(bad.id).unwrap();
